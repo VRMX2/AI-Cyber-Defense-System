@@ -1,0 +1,104 @@
+version: '3.8'
+
+services:
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.4.0
+    container_name: zookeeper
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    networks:
+      - cyber-defense-net
+
+  kafka:
+    image: confluentinc/cp-kafka:7.4.0
+    container_name: kafka
+    depends_on:
+      - zookeeper
+    ports:
+      - "9092:9092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+    networks:
+      - cyber-defense-net
+
+  postgres:
+    image: postgres:15
+    container_name: postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-securepassword}
+      POSTGRES_DB: ${POSTGRES_DB:-cyber_defense}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - cyber-defense-net
+
+  backend:
+    build: ./backend
+    container_name: backend
+    depends_on:
+      - postgres
+      - kafka
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-admin}:${POSTGRES_PASSWORD:-securepassword}@postgres:5432/${POSTGRES_DB:-cyber_defense}
+      KAFKA_BROKER: kafka:29092
+    ports:
+      - "8000:8000"
+    networks:
+      - cyber-defense-net
+
+  ai-engine:
+    build: ./ai-engine
+    container_name: ai-engine
+    depends_on:
+      - kafka
+    environment:
+      KAFKA_BROKER: kafka:29092
+    networks:
+      - cyber-defense-net
+
+  frontend:
+    build: ./frontend
+    container_name: frontend
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+    networks:
+      - cyber-defense-net
+
+  agent:
+    build: ./agent
+    container_name: agent
+    privileged: true
+    network_mode: "host" # Required for packet sniffing
+    environment:
+      KAFKA_BROKER: localhost:9092 # Access via host port since network_mode is host
+    depends_on:
+      - kafka
+
+  response-engine:
+    build: ./response_engine
+    container_name: response-engine
+    privileged: true # Required for iptables
+    network_mode: "host" # Shares network stack to block actual traffic
+    environment:
+      KAFKA_BROKER: localhost:9092
+      DRY_RUN: "false"
+    depends_on:
+      - kafka
+
+networks:
+  cyber-defense-net:
+    driver: bridge
+
+volumes:
+  postgres_data:
